@@ -125,3 +125,18 @@ def share_tensor_gpu(plain_tensor, q, device):
     third = (plain_tensor + (2 * q) - first - second) % q
     return torch.stack([first, second, third], dim=-1)
 
+def b2a_gpu(boolean_shares, q, device):
+    shape = boolean_shares.shape[:-1]
+    mask = torch.randint(0, 2, shape, dtype=torch.int64, device=device)
+    boolean_first = torch.randint(0, 2, shape, dtype=torch.int64, device=device)
+    boolean_second = torch.randint(0, 2, shape, dtype=torch.int64, device=device)
+    boolean_third = mask ^ boolean_first ^ boolean_second
+    arithmetic_first = torch.randint(0, q, shape, dtype=torch.int64, device=device)
+    arithmetic_second = torch.randint(0, q, shape, dtype=torch.int64, device=device)
+    arithmetic_third = (mask + 2 * q - arithmetic_first - arithmetic_second) % q
+    opened = (boolean_shares[..., 0] ^ boolean_first) ^ (boolean_shares[..., 1] ^ boolean_second) ^ (boolean_shares[..., 2] ^ boolean_third)
+    first = (arithmetic_first + opened - 2 * opened * arithmetic_first + q) % q
+    second = (arithmetic_second - 2 * opened * arithmetic_second + q) % q
+    third = (arithmetic_third - 2 * opened * arithmetic_third + q) % q
+    return torch.stack([first, second, third], dim=-1)
+

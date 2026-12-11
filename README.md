@@ -8,7 +8,7 @@ This repository contains a prototype implementation of the protocols proposed in
 
 > **G-Fence: Secure, Efficient and Differentially Private Graph Neural Network Training over Federated Graphs**
 
-G-Fence is a framework for privacy-preserving GNN training over **federated graphs**, where graph data are distributed across multiple clients and cross-client edges are needed for model utility. The system combines a decoupled two-phase GNN training paradigm with replicated secret sharing, sparsity-aware topology sharing, secure discrete Gaussian noise sampling, and lightweight integrity checks. It supports both **semi-honest** and **malicious-secure** server-side adversary models while providing **edge-level differential privacy** for the released embeddings and trained model.
+G-Fence is a research prototype for GNN training over federated graphs. It includes a two-phase training workflow, replicated secret-sharing operations, sparsity-aware topology sharing, discrete Gaussian noise sampling, and integrity checks. The scripts simulate the protocol parties within one Python process. They do not provide a distributed deployment or an independently audited security implementation.
 
 ---
 
@@ -64,8 +64,6 @@ G-Fence aims to:
 │   │   Entry point for the semi-honest G-Fence workflow.
 │   ├── G-Fence-Mali.py
 │   │   Entry point for the malicious-secure G-Fence workflow.
-│   └── rss_mult_verify.py
-│       Compatibility wrapper for RSS verification utilities.
 ├── gfence_lib/
 │   ├── constants.py
 │   │   Field and fixed-point parameters.
@@ -116,6 +114,7 @@ G-Fence aims to:
 - Python 3.9 or newer.
 - PyTorch.
 - PyTorch Geometric.
+- OGB for Ogbn-Arxiv.
 - PyCryptodome.
 - NumPy.
 
@@ -158,7 +157,7 @@ cd G-Fence
 python G-Fence-Mali.py
 ```
 
-This path enables server-side integrity checks for malicious-security evaluation. It reports the same accuracy format as the semi-honest workflow.
+This path runs the implemented topology and matrix-product integrity checks. It reports the same accuracy format as the semi-honest workflow.
 
 ### 3.3 DP-Injected G-Fence
 
@@ -178,12 +177,7 @@ python noise_sampling_gpu_semi_accelerated.py
 python noise_sampling_gpu_mali_accelerated.py
 ```
 
-Expected output format:
-
-```text
-Sample Mean: ...
-Sample Std: ...
-```
+The LUT script prints `LUT sampling completed.` after success. Each secure noise sampling script prints `Secure noise sampling completed.` after success. No sample statistics or experimental results are embedded in these scripts.
 
 ---
 
@@ -193,7 +187,7 @@ Experiment parameters are defined near the top of each training script in the `A
 
 Common options:
 
-- `dataset`: `KarateClub`, `Cora`, `Citeseer`, `PubMed`, `Texas`, `Cornell`, or `Wisconsin`.
+- `dataset`: `KarateClub`, `Cora`, `Citeseer`, `PubMed`, `Ogbn-Arxiv`, `Reddit`, `Texas`, `Cornell`, or `Wisconsin`.
 - `num_clients`: number of federated clients.
 - `hops`: graph propagation depth.
 - `global_rounds`: number of FedAvg rounds.
@@ -204,12 +198,4 @@ Common options:
 - `split_seed`: random seed for train/validation/test split.
 - `dp_sigma`: DP noise scale in `DP_SecNoiseSamp/G-Fence-DP.py`.
 
-The paper evaluates G-Fence on Cora, Citeseer, and PubMed. The corresponding dataset folders are included under `data/`, and PyTorch Geometric loaders use `../data` as the root path when scripts are launched from `DP_SecNoiseSamp/` or `G-Fence/`.
-
-Paper-scale dataset settings:
-
-| Dataset | Nodes | Edges | Max Degree | Feature Dim. | Classes | Clients |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Cora | 2,708 | 5,429 | 169 | 1,433 | 7 | 10 |
-| Citeseer | 3,327 | 4,732 | 100 | 3,703 | 6 | 20 |
-| PubMed | 19,717 | 44,338 | 171 | 500 | 3 | 300 |
+The dataset directories contain placeholders only. Dataset files are loaded through PyTorch Geometric under `../data` when a script is launched from `DP_SecNoiseSamp/` or `G-Fence/`.

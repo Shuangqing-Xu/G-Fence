@@ -1,16 +1,30 @@
 import numpy as np
 import torch
-from torch_geometric.datasets import Planetoid, KarateClub, WebKB
+from torch_geometric.datasets import Planetoid, KarateClub, WebKB, Reddit
+from torch_geometric.utils import coalesce, to_undirected
 
 def load_data(dataset_name, root="../data"):
-    if dataset_name == "KarateClub":
+    name = dataset_name.strip().lower()
+    if name == "karateclub":
         dataset = KarateClub()
         return dataset, dataset[0]
-    if dataset_name in ["Cora", "Citeseer", "PubMed"]:
-        dataset = Planetoid(root=root, name=dataset_name)
+    if name in {"cora", "citeseer", "pubmed"}:
+        canonical = {"cora": "Cora", "citeseer": "Citeseer", "pubmed": "PubMed"}[name]
+        dataset = Planetoid(root=root, name=canonical)
         return dataset, dataset[0]
-    if dataset_name in ["Texas", "Cornell", "Wisconsin"]:
-        dataset = WebKB(root=root, name=dataset_name)
+    if name == "reddit":
+        dataset = Reddit(root=f"{root}/Reddit")
+        return dataset, dataset[0]
+    if name in {"ogbn-arxiv", "ogbn_arxiv", "ogbnarxiv", "ogb-arxiv", "arxiv"}:
+        from ogb.nodeproppred import PygNodePropPredDataset
+        dataset = PygNodePropPredDataset(name="ogbn-arxiv", root=f"{root}/OGB")
+        data = dataset[0]
+        data.y = data.y.view(-1).long()
+        data.edge_index = coalesce(to_undirected(data.edge_index, num_nodes=data.num_nodes), num_nodes=data.num_nodes)
+        return dataset, data
+    if name in {"texas", "cornell", "wisconsin"}:
+        canonical = name.capitalize()
+        dataset = WebKB(root=root, name=canonical)
         return dataset, dataset[0]
     raise ValueError(f"Dataset {dataset_name} not supported.")
 

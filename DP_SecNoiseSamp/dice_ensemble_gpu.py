@@ -18,7 +18,6 @@ if __name__ == "__main__":
         TABLE_SIZE = 2 * len(target_pmf)
     sampler = DiceEnsembleSampler(target_pmf, support_vals, TABLE_SIZE, device=DEVICE)
     sampler.build_tables(N_LAYERS)
-    noise = sampler.sample_noise_one_hot_logic(N_SAMPLES)
-    print(f"Sample Mean: {noise.float().mean().item():.4f}")
-    print(f"Sample Std: {noise.float().std().item():.4f}")
+    sampler.sample_noise_one_hot_logic(N_SAMPLES)
+    print("LUT sampling completed.")
 

@@ -1,13 +1,12 @@
 import sys
 from pathlib import Path
 
-import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from gfence_lib.dice import DiceEnsembleSampler, generate_dg_props
-from gfence_lib.noise_sampling import secure_noise_sampling_gpu_malicious, reconstruct_noise
+from gfence_lib.noise_sampling import secure_noise_sampling_gpu_malicious
 
 if __name__ == "__main__":
     SIGMA = 2**10
@@ -22,7 +21,5 @@ if __name__ == "__main__":
     sampler.build_tables(N_LAYERS)
     tables_np = sampler.tables.cpu().numpy()
     support_vals_np = support_vals.cpu().numpy()
-    noise_shares = secure_noise_sampling_gpu_malicious(tables_np, support_vals_np, N_SAMPLES, DEVICE)
-    sampled_noise = reconstruct_noise(noise_shares, precision_fractional=15)
-    print(f"Sample Std: {np.std(sampled_noise):.2f}")
-    print(f"Sample Mean: {np.mean(sampled_noise):.2f}")
+    secure_noise_sampling_gpu_malicious(tables_np, support_vals_np, N_SAMPLES, DEVICE)
+    print("Secure noise sampling completed.")

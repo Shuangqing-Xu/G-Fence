@@ -1,9 +1,8 @@
-import random
 import numpy as np
 import torch
 
 from .constants import BASE, PRECISION_FRACTIONAL, Q, inverse_for_precision
-from .gpu_arithmetic import encode_gpu, sum_mod_Q_gpu, radix_split_mult_gpu, mul_gpu, mul_gpu_int, share_tensor_gpu
+from .gpu_arithmetic import encode_gpu, sum_mod_Q_gpu, radix_split_mult_gpu, mul_gpu, mul_gpu_int, fast_mul_mod_Q_gpu, b2a_gpu, share_tensor_gpu
 from .rss import reconstruct_array, decode
 
 def generate_onehot_shares_shuffle_gpu(n_samples, table_size, q, device):
@@ -42,48 +41,46 @@ def generate_onehot_shares_shuffle_gpu_inplace(n_samples, table_size, q, device)
         del reshuffled
     return shares
 
-def generate_onehot_shares_shuffle_gpu_malicious(n_samples, table_size, r_shares, q, device):
-    r0, r1, r2 = r_shares
-    v_s0 = torch.zeros((n_samples, table_size), dtype=torch.int64, device=device)
-    v_s0[:, 0] = 1
-    mac_s0 = torch.zeros((n_samples, table_size), dtype=torch.int64, device=device)
-    mac_s0[:, 0] = r0
-    v_s1 = torch.zeros((n_samples, table_size), dtype=torch.int64, device=device)
-    mac_s1 = torch.zeros((n_samples, table_size), dtype=torch.int64, device=device)
-    mac_s1[:, 0] = r1
-    v_s2 = torch.zeros((n_samples, table_size), dtype=torch.int64, device=device)
-    mac_s2 = torch.zeros((n_samples, table_size), dtype=torch.int64, device=device)
-    mac_s2[:, 0] = r2
-    shares = torch.stack([v_s0, v_s1, v_s2], dim=-1)
-    mac_shares = torch.stack([mac_s0, mac_s1, mac_s2], dim=-1)
+def generate_onehot_shares_shuffle_gpu_malicious(n_samples, table_size, q, device):
+    base = torch.zeros((n_samples, table_size), dtype=torch.int64, device=device)
+    base[:, 0] = 1
+    first = torch.randint(0, 2, base.shape, dtype=torch.int64, device=device)
+    second = torch.randint(0, 2, base.shape, dtype=torch.int64, device=device)
+    shares = torch.stack([first, second, base ^ first ^ second], dim=-1)
     for _ in range(3):
-        pi = torch.rand((n_samples, table_size), device=device).argsort(dim=1)
-        pi_expanded = pi.unsqueeze(-1).expand(-1, -1, 3)
-        reshuffled_v = torch.gather(shares, 1, pi_expanded)
-        reshuffled_mac = torch.gather(mac_shares, 1, pi_expanded)
-        m0_v = torch.randint(0, q, (n_samples, table_size), dtype=torch.int64, device=device)
-        m1_v = torch.randint(0, q, (n_samples, table_size), dtype=torch.int64, device=device)
-        m2_v = ((2 * q) - m0_v - m1_v) % q
-        m0_mac = torch.randint(0, q, (n_samples, table_size), dtype=torch.int64, device=device)
-        m1_mac = torch.randint(0, q, (n_samples, table_size), dtype=torch.int64, device=device)
-        m2_mac = ((2 * q) - m0_mac - m1_mac) % q
-        shares = (reshuffled_v + torch.stack([m0_v, m1_v, m2_v], dim=-1)) % q
-        mac_shares = (reshuffled_mac + torch.stack([m0_mac, m1_mac, m2_mac], dim=-1)) % q
-    return shares, mac_shares
+        permutation = torch.rand((n_samples, table_size), device=device).argsort(dim=1)
+        shuffled = torch.gather(shares, 1, permutation.unsqueeze(-1).expand(-1, -1, 3))
+        mask_first = torch.randint(0, 2, base.shape, dtype=torch.int64, device=device)
+        mask_second = torch.randint(0, 2, base.shape, dtype=torch.int64, device=device)
+        masks = torch.stack([mask_first, mask_second, mask_first ^ mask_second], dim=-1)
+        shares = shuffled ^ masks
+    return b2a_gpu(shares, q, device)
 
-def verify_macs_gpu(v_shares, mac_shares, r_shares, q, device):
-    N, T, _ = v_shares.shape
-    alphas_plain = torch.randint(0, q, (N, T), dtype=torch.int64, device=device)
-    alphas_shares = share_tensor_gpu(alphas_plain, q, device)
-    alpha_mul_v = mul_gpu_int(alphas_shares, v_shares, q, device)
-    alpha_mul_mac = mul_gpu_int(alphas_shares, mac_shares, q, device)
-    u_shares = sum_mod_Q_gpu(alpha_mul_v.view(-1, 3), dim=0, q=q)
-    v_shares_sum = sum_mod_Q_gpu(alpha_mul_mac.view(-1, 3), dim=0, q=q)
-    r_shares_t = torch.tensor(r_shares, dtype=torch.int64, device=device).unsqueeze(0)
-    r_u_shares = mul_gpu_int(r_shares_t, u_shares.unsqueeze(0), q, device).squeeze(0)
-    w_shares = (r_u_shares - v_shares_sum + q) % q
-    w_rec = sum_mod_Q_gpu(w_shares.unsqueeze(0), dim=1, q=q).item()
-    return w_rec == 0
+def verify_onehot_shares_gpu(shares, alpha_public, q, device):
+    sums = sum_mod_Q_gpu(shares, dim=1, q=q)
+    total = sum_mod_Q_gpu(sums, dim=1, q=q)
+    if torch.any(total != 1):
+        return False
+    first, second, third = shares[..., 0], shares[..., 1], shares[..., 2]
+    square_first = fast_mul_mod_Q_gpu(first, (first + 2 * second) % q, q)
+    square_second = fast_mul_mod_Q_gpu(second, (second + 2 * third) % q, q)
+    square_third = fast_mul_mod_Q_gpu(third, (third + 2 * first) % q, q)
+    alpha = alpha_public.unsqueeze(0)
+    weighted_first = sum_mod_Q_gpu(fast_mul_mod_Q_gpu((square_first - first + q) % q, alpha, q), dim=1, q=q)
+    weighted_second = sum_mod_Q_gpu(fast_mul_mod_Q_gpu((square_second - second + q) % q, alpha, q), dim=1, q=q)
+    weighted_third = sum_mod_Q_gpu(fast_mul_mod_Q_gpu((square_third - third + q) % q, alpha, q), dim=1, q=q)
+    return not torch.any((weighted_first + weighted_second + weighted_third) % q != 0).item()
+
+def verify_scalar_multiplication_gpu(left, right, product, q, device):
+    shape = left.shape[:-1]
+    mask = share_tensor_gpu(torch.randint(0, q, shape, dtype=torch.int64, device=device), q, device)
+    check_mask = share_tensor_gpu(torch.randint(0, q, shape, dtype=torch.int64, device=device), q, device)
+    masked_product = mul_gpu_int(mask, right, q, device)
+    challenge = torch.randint(0, q, shape, dtype=torch.int64, device=device).unsqueeze(-1)
+    opened = sum_mod_Q_gpu((left + fast_mul_mod_Q_gpu(challenge, mask, q)) % q, dim=-1, q=q)
+    discrepancy = ((product + fast_mul_mod_Q_gpu(challenge, masked_product, q)) % q - fast_mul_mod_Q_gpu(opened.unsqueeze(-1), right, q) + q) % q
+    checked = mul_gpu_int(check_mask, discrepancy, q, device)
+    return not torch.any(sum_mod_Q_gpu(checked, dim=-1, q=q) != 0).item()
 
 def secure_noise_sampling_gpu(tables_np, support_vals_np, n_samples, device, q=Q, precision_fractional=PRECISION_FRACTIONAL, support_is_encoded=False, scale_factor=None, inverse=None, inplace_onehot=False):
     n_layers = tables_np.shape[0]
@@ -127,23 +124,18 @@ def secure_noise_sampling_gpu_malicious(tables_np, support_vals_np, n_samples, d
     tables = torch.tensor(tables_np, dtype=torch.int64, device=device)
     support_vals = torch.tensor(support_vals_np, dtype=torch.float64, device=device)
     encoded_support = encode_gpu(support_vals, device, precision_fractional=precision_fractional)
-    inverse = inverse_for_precision(precision_fractional)
-    scale_t = torch.tensor(BASE**precision_fractional, dtype=torch.int64, device=device)
     y_next = torch.zeros((n_samples, 3), dtype=torch.int64, device=device)
-    global_r = random.randint(1, q - 1)
-    r_s0 = random.randint(0, q - 1)
-    r_s1 = random.randint(0, q - 1)
-    r_shares = (r_s0, r_s1, (global_r - r_s0 - r_s1) % q)
+    alpha_public = torch.randint(1, q, (table_size,), dtype=torch.int64, device=device)
     for i in reversed(range(n_layers)):
         table = tables[i]
         x_i = (table != -1).sum().item()
-        onehot_shares, mac_shares = generate_onehot_shares_shuffle_gpu_malicious(n_samples, table_size, r_shares, q, device)
-        assert verify_macs_gpu(onehot_shares, mac_shares, r_shares, q, device), "MAC verification failed."
+        onehot_shares = generate_onehot_shares_shuffle_gpu_malicious(n_samples, table_size, q, device)
+        if not verify_onehot_shares_gpu(onehot_shares, alpha_public, q, device):
+            raise RuntimeError("One-hot verification failed.")
         if x_i < table_size:
             c_p = sum_mod_Q_gpu(onehot_shares[:, x_i:, :], dim=1, q=q)
         else:
             c_p = torch.zeros((n_samples, 3), dtype=torch.int64, device=device)
-        c_p_fixed = radix_split_mult_gpu(c_p, scale_t, op="mul", q=q)
         term1 = torch.zeros((n_samples, 3), dtype=torch.int64, device=device)
         if x_i > 0:
             valid_entries = table[:x_i]
@@ -151,7 +143,9 @@ def secure_noise_sampling_gpu_malicious(tables_np, support_vals_np, n_samples, d
             valid_onehot = onehot_shares[:, :x_i, :]
             for s in range(3):
                 term1[:, s] = radix_split_mult_gpu(valid_onehot[:, :, s], encoded_table_values, op="matmul", q=q)
-        term2 = mul_gpu(c_p_fixed, y_next, q, device, inverse=inverse)
+        term2 = mul_gpu_int(c_p, y_next, q, device)
+        if not verify_scalar_multiplication_gpu(c_p, y_next, term2, q, device):
+            raise RuntimeError("Noise chaining verification failed.")
         y_next = (term1 + term2) % q
     return y_next.cpu().numpy()
 

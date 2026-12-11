@@ -77,12 +77,6 @@ class BasePreTrainer:
             mask[:, :, 2] = mask[:, :, 0] ^ mask[:, :, 1]
         return masks
 
-    def arithmetic_masks(self, batch_size):
-        masks = [np.random.randint(0, Q, (batch_size, self.N, 3), dtype=np.int64) for _ in range(3)]
-        for mask in masks:
-            mask[:, :, 2] = (-mask[:, :, 0] - mask[:, :, 1]) % Q
-        return masks
-
     def padded_boolean_adjacency(self, a_prime_comp_bool_batch, batch_size):
         pad_shares = np.zeros((batch_size, self.N - self.d_max, 3), dtype=np.int64)
         return np.concatenate([a_prime_comp_bool_batch, pad_shares], axis=1)
@@ -187,16 +181,15 @@ class MaliciousPreTrainer(BasePreTrainer):
                 k_plain_batch = reconstruct_batch(k_shares_raw)
                 t_plain_batch = np.zeros(batch_size, dtype=np.int64)
                 for b_idx, node_i in enumerate(range(start_idx, end_idx)):
-                    for j in range(len(self.adj_list[node_i])):
+                    for j in self.adj_list[node_i]:
                         t_plain_batch[b_idx] = (t_plain_batch[b_idx] + int(k_plain_batch[b_idx, j])) % Q
                 a_prime_comp_bool_batch = boolean_share_vector_batch(a_prime_comp_batch)
                 t_shares_batch = share_vector(t_plain_batch)
                 pi_list_batch = self.complete_shuffle_permutations(pi_batch)
                 a_prime_bool_batch = self.padded_boolean_adjacency(a_prime_comp_bool_batch, batch_size)
                 a_bool_shuffled = semi_shuffle_batch(pi_list_batch, a_prime_bool_batch, self.boolean_masks(batch_size), is_boolean=True)
-                k_arith_shuffled = semi_shuffle_batch(pi_list_batch, k_shares_raw, self.arithmetic_masks(batch_size), is_boolean=False)
                 a_arith_shuffled = B2A_batch(a_bool_shuffled)
-                k_gpu = torch.tensor(k_arith_shuffled, device=self.device).unsqueeze(1)
+                k_gpu = torch.tensor(k_shares_raw, device=self.device).unsqueeze(1)
                 a_gpu_vec = torch.tensor(a_arith_shuffled, device=self.device).unsqueeze(2)
                 t_prime_shares_np = dot_product_matrix_rss_batch_gpu(k_gpu, a_gpu_vec, self.device, Q)
                 t_prime_shares = torch.tensor(t_prime_shares_np, device=self.device).view(batch_size, 3)
